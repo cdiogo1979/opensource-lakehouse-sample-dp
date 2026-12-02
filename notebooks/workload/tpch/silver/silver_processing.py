@@ -12,7 +12,8 @@
 # `<storage_path>/<catalog_name>/<database_name>/tpch_<entity>`. A silver row is
 # replaced only by a newer bronze row, so any replay is safe. It logs one JSON
 # record when it starts (environment, bucket, source and target tables with their
-# locations, checkpoint) and one summary when it ends.
+# locations, checkpoint) and one summary when it ends (micro-batches; row counts are in
+# Spark's metrics and the table history, not counted here).
 #
 # `silver_lookback_days` (default 0) reprocesses history: with N > 0 the run
 # deletes this entity's checkpoint and streams the bronze snapshots committed in
@@ -235,9 +236,10 @@ def latest_per_key(batch, keys: tuple):
 # %% [markdown]
 # ## Stream
 #
-# Counts are taken inside each micro-batch, once per batch ID, because the outer
-# session may hold a cached version of a table it created. A lookback deletes
-# exactly this entity's checkpoint before the stream starts.
+# Each micro-batch stays a DataFrame and is merged in one pass: rows are neither counted
+# nor cached (row counts are in Spark's metrics and the table history; a cached batch would
+# hide the bronze table from the lineage events). A lookback deletes exactly this entity's
+# checkpoint before the stream starts.
 
 
 # %%
@@ -258,37 +260,30 @@ def reset_checkpoint(spark, config, entity: str) -> bool:
 
 
 def run_stream(spark, config, entity: str, checkpoint: str, stream_from_ms) -> dict:
-    """Stream the entity's new bronze snapshots into silver; returns the batch counts."""
+    """Stream the entity's new bronze snapshots into silver; returns the number of micro-batches."""
     keys = MERGE_KEYS[entity]
     source = qualified_table(config, bronze_table_name(entity))
     target = qualified_table(config, silver_table_name(entity))
     location = table_location(config, silver_table_name(entity))
     view = f"{PROJECT}_{entity}_updates"
-    counts = {}
+    batches = []
 
     def merge_batch(batch, batch_id):
-        batch.persist()
-        try:
-            latest = latest_per_key(batch, keys)
-            session = batch.sparkSession
-            if not session.catalog.tableExists(target):
-                latest.limit(0).writeTo(target).using("iceberg").tableProperty("location", location).create()
-            latest.createOrReplaceTempView(view)
-            session.sql(merge_sql(target, view, keys))
-            counts[batch_id] = (batch.count(), latest.count())
-        finally:
-            batch.unpersist()
+        # One pass: no counts and no cache (a cached batch hides the bronze table from OpenLineage).
+        latest = latest_per_key(batch, keys)
+        session = batch.sparkSession
+        if not session.catalog.tableExists(target):
+            latest.limit(0).writeTo(target).using("iceberg").tableProperty("location", location).create()
+        latest.createOrReplaceTempView(view)
+        session.sql(merge_sql(target, view, keys))
+        batches.append(batch_id)
 
     reader = spark.readStream.format("iceberg")
     if stream_from_ms is not None:
         reader = reader.option("stream-from-timestamp", str(stream_from_ms))
     query = reader.load(source).writeStream.foreachBatch(merge_batch).option("checkpointLocation", checkpoint).trigger(availableNow=True).start()
     query.awaitTermination()
-    return {
-        "batches": len(counts),
-        "rows_read": sum(read for read, _ in counts.values()),
-        "rows_merged": sum(merged for _, merged in counts.values()),
-    }
+    return {"batches": len(batches)}
 
 
 def process(spark, config, entity: str, lookback_days: int) -> dict:

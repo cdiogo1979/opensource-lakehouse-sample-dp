@@ -2,40 +2,43 @@
 
 ## Project Information
 - Project Type: Brownfield
-- Start Date: 2026-11-12T09:00:00Z
-- Current Stage: INCEPTION - Requirements Analysis (questions pending)
-- Intent: Make the data product repository's dependency alerts and updates useful: Dependabot coverage of its requirements files and GitHub Actions, update PRs checked by CI against the platform lock, and triage rules.
-- Intent ID: 20261112-sample-dependency-alerts
-- Previous Intent: aidlc-docs/archive/20261111-silver-lookback-trigger (closed)
-
-## Workspace State
-- **Existing Code**: Yes. Root: /Users/carlosdiogo/code_repo/opensource-lakehouse-sample-dp.
-- Related intent in the other repository: 20261112-infra-vulnerability-coverage.
+- Start Date: 2026-12-02T15:30:00Z
+- Current Stage: CONSTRUCTION - Build and Test
+- Intent: The `tpch` silver jobs merge each micro-batch in one pass, without counting or caching it, so Spark lineage records their bronze source (table and column lineage) and no extra Spark jobs run.
+- Intent ID: 20261202-tpch-silver-lineage
+- Previous Intent: aidlc-docs/archive/20261112-sample-dependency-alerts (closed). The intent `20261130-tpch-semantic-model` is paused on its own branch.
+- Paired intents: opensource-lakehouse-infra `20261202-spark-openlineage-capture` (OpenLineage column lineage extension), opensource-lakehouse-audit-dp `20261202-spark-lineage-audit` (lineage subproject, DataFrame-only silver jobs)
+- Depth: Minimal
 
 ## Stage Progress
-- [x] Workspace Detection — brownfield; previous intent closed; working tree clean.
-- [x] Requirements Analysis — approved on 2026-11-12 (alerts only, plus triage notes).
-- [x] Code Generation, Build and Test — README, AGENTS.md; tests PASS.
-- [x] Deploy — merge to main and uat (approved).
+### INCEPTION PHASE
+- [x] Workspace Detection
+- [x] Requirements Analysis (minimal, `inception/requirements/requirements.md`; the user's decisions in the paired audit intent)
+- [x] Workflow Planning (minimal: Code Generation, Build and Test)
+- [x] User Stories, Application Design, Units — SKIP
+### CONSTRUCTION PHASE
+- [x] Functional Design, NFR, Infrastructure — SKIP
+- [x] Code Generation — `notebooks/workload/tpch/silver/silver_processing.py`
+- [ ] Build and Test — uat run, lineage events checked
+### DEPLOY PHASE
+- [ ] Deploy handoff
 
 ## Extension Configuration
 | Extension | Enabled | Decided At |
 |---|---|---|
-| Security Baseline | Yes (supply-chain monitoring; a workflow with write permissions) | Requirements Analysis |
-| Property-Based Testing | No | Requirements Analysis |
-| Resiliency Baseline | No | Requirements Analysis |
+| Security Baseline | Yes | Requirements Analysis |
+| Resiliency Baseline | No (PoC) | Requirements Analysis |
+| Property-Based Testing | No (no new logic) | Requirements Analysis |
 
 ## Intent Lifecycle
 <!-- intent-lifecycle:start -->
 ```json
 {
-  "archive": "aidlc-docs/archive/20261112-sample-dependency-alerts",
-  "current_stage": "DEPLOY - Deploy",
-  "intent_id": "20261112-sample-dependency-alerts",
-  "name": "Sample Dependency Alerts",
-  "previous_intent": "aidlc-docs/archive/20261111-silver-lookback-trigger",
-  "status": "CLOSED",
-  "summary": "aidlc-docs/archive/20261112-sample-dependency-alerts/intent-summary.md"
+  "current_stage": "CONSTRUCTION - Build and Test",
+  "intent_id": "20261202-tpch-silver-lineage",
+  "name": "TPC-H Silver Lineage",
+  "previous_intent": "aidlc-docs/archive/20261112-sample-dependency-alerts",
+  "status": "ACTIVE"
 }
 ```
 <!-- intent-lifecycle:end -->
