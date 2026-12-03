@@ -1,0 +1,1080 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/apache/ossie/main/core-spec/ossie-schema.json
+# TPC-H semantic model: the star schema over the tpch subproject's silver tables, as an Apache Ossie
+# 0.3.0.dev0 document (https://github.com/apache/ossie; core spec only, no nonportable extensions).
+# Sources name the production tables (lakehouse.default_lh); the platform deploys the model per
+# environment (uat from the uat branch, prod from main) and rewrites lakehouse.default_lh to that
+# environment's catalog and namespace, in dataset sources and in the example SQL. Consumers: the BI
+# tool (Metabase) and an AI text-to-SQL agent. The mv_tpch_* materialized views are acceleration only:
+# StarRocks rewrites matching queries onto them, so they are not modelled here.
+# Metrics are dataset-scoped: each aggregates one dataset, and its dimensions join along the
+# relationships (for example revenue by customer region: line items → orders → customers → nations →
+# regions). Field group label "Details" marks columns shown on a record's detail view only.
+version: "0.3.0.dev0"
+name: tpch
+description: >-
+  TPC-H wholesale supplier data: customers' orders and their line items, the parts and suppliers behind them, and
+  the nations and regions they belong to. Generated test data (order dates 1992-1998), reloaded by the tpch_medallion
+  workflow.
+ai_context:
+  instructions: >-
+    StarRocks SQL over the tpch silver tables. Join along the relationships (many-to-one, fact to dimension). Sum
+    order totals from tpch_orders, not from line items, to avoid counting an order once per line. Each example is
+    a question followed by known-good SQL (checked against uat); table names resolve to the environment the model
+    is deployed to.
+  examples:
+  - |-
+    What is the revenue per customer region and order year?
+    SELECT r.r_name AS region, YEAR(o.o_orderdate) AS order_year,
+           SUM(l.l_extendedprice * (1 - l.l_discount)) AS revenue
+    FROM lakehouse.default_lh.tpch_lineitem l
+    JOIN lakehouse.default_lh.tpch_orders o ON o.o_orderkey = l.l_orderkey
+    JOIN lakehouse.default_lh.tpch_customer c ON c.c_custkey = o.o_custkey
+    JOIN lakehouse.default_lh.tpch_nation n ON n.n_nationkey = c.c_nationkey
+    JOIN lakehouse.default_lh.tpch_region r ON r.r_regionkey = n.n_regionkey
+    GROUP BY r.r_name, YEAR(o.o_orderdate)
+    ORDER BY region, order_year
+  - |-
+    Who are the top 10 customers by revenue?
+    SELECT c.c_custkey, c.c_name, n.n_name AS nation,
+           SUM(l.l_extendedprice * (1 - l.l_discount)) AS revenue
+    FROM lakehouse.default_lh.tpch_lineitem l
+    JOIN lakehouse.default_lh.tpch_orders o ON o.o_orderkey = l.l_orderkey
+    JOIN lakehouse.default_lh.tpch_customer c ON c.c_custkey = o.o_custkey
+    JOIN lakehouse.default_lh.tpch_nation n ON n.n_nationkey = c.c_nationkey
+    GROUP BY c.c_custkey, c.c_name, n.n_name
+    ORDER BY revenue DESC
+    LIMIT 10
+  - |-
+    Pricing summary per return flag and line status for line items shipped by 1998-09-02 (TPC-H Q1).
+    SELECT l_returnflag, l_linestatus,
+           SUM(l_quantity) AS quantity,
+           SUM(l_extendedprice) AS gross_sales,
+           SUM(l_extendedprice * (1 - l_discount)) AS revenue,
+           SUM(l_extendedprice * (1 - l_discount) * (1 + l_tax)) AS charge,
+           AVG(l_quantity) AS average_quantity,
+           AVG(l_extendedprice) AS average_price,
+           AVG(l_discount) AS average_discount,
+           COUNT(*) AS line_items
+    FROM lakehouse.default_lh.tpch_lineitem
+    WHERE l_shipdate <= DATE '1998-09-02'
+    GROUP BY l_returnflag, l_linestatus
+    ORDER BY l_returnflag, l_linestatus
+  - |-
+    How many line items arrived late, per ship mode?
+    SELECT l_shipmode,
+           SUM(CASE WHEN l_receiptdate > l_commitdate THEN 1 ELSE 0 END) AS late_line_items,
+           COUNT(*) AS line_items
+    FROM lakehouse.default_lh.tpch_lineitem
+    GROUP BY l_shipmode
+    ORDER BY late_line_items DESC
+  - |-
+    What is the returned revenue per customer nation?
+    SELECT n.n_name AS nation,
+           SUM(l.l_extendedprice * (1 - l.l_discount)) AS returned_revenue
+    FROM lakehouse.default_lh.tpch_lineitem l
+    JOIN lakehouse.default_lh.tpch_orders o ON o.o_orderkey = l.l_orderkey
+    JOIN lakehouse.default_lh.tpch_customer c ON c.c_custkey = o.o_custkey
+    JOIN lakehouse.default_lh.tpch_nation n ON n.n_nationkey = c.c_nationkey
+    WHERE l.l_returnflag = 'R'
+    GROUP BY n.n_name
+    ORDER BY returned_revenue DESC
+  - |-
+    What is the number of orders and the average order value per order priority?
+    SELECT o_orderpriority, COUNT(*) AS orders, AVG(o_totalprice) AS average_order_value
+    FROM lakehouse.default_lh.tpch_orders
+    GROUP BY o_orderpriority
+    ORDER BY o_orderpriority
+  - |-
+    What is the inventory value per supplier nation?
+    SELECT n.n_name AS supplier_nation,
+           SUM(ps.ps_supplycost * ps.ps_availqty) AS inventory_value
+    FROM lakehouse.default_lh.tpch_partsupp ps
+    JOIN lakehouse.default_lh.tpch_supplier s ON s.s_suppkey = ps.ps_suppkey
+    JOIN lakehouse.default_lh.tpch_nation n ON n.n_nationkey = s.s_nationkey
+    GROUP BY n.n_name
+    ORDER BY inventory_value DESC
+  - |-
+    What is the order value per market segment? (Sum order totals from orders, not from line items, to avoid counting an order once per line.)
+    SELECT c.c_mktsegment, COUNT(*) AS orders, SUM(o.o_totalprice) AS order_value
+    FROM lakehouse.default_lh.tpch_orders o
+    JOIN lakehouse.default_lh.tpch_customer c ON c.c_custkey = o.o_custkey
+    GROUP BY c.c_mktsegment
+    ORDER BY order_value DESC
+
+datasets:
+- name: tpch_lineitem
+  source: lakehouse.default_lh.tpch_lineitem
+  primary_key: [l_orderkey, l_linenumber]
+  description: >-
+    One row per line of an order: the part bought from a supplier, the quantity, price, discount and tax, and the
+    shipping and return status. The grain for sales and shipping metrics.
+  ai_context:
+    instructions: Fact table, one row per order line (order and line number).
+    synonyms: [order lines, sales lines, line items]
+  fields:
+  - name: l_orderkey
+    expression:
+      sql: l_orderkey
+    display_name: Order
+    description: The order this line belongs to.
+    datatype: Integer
+    dimension: {}
+  - name: l_linenumber
+    expression:
+      sql: l_linenumber
+    display_name: Line number
+    description: Position of the line within its order (1 to 7).
+    datatype: Integer
+    dimension: {}
+  - name: l_partkey
+    expression:
+      sql: l_partkey
+    display_name: Part
+    description: The part sold.
+    datatype: Integer
+    dimension: {}
+  - name: l_suppkey
+    expression:
+      sql: l_suppkey
+    display_name: Supplier
+    description: The supplier that supplied the part.
+    datatype: Integer
+    dimension: {}
+  - name: l_quantity
+    expression:
+      sql: l_quantity
+    display_name: Quantity
+    description: Number of units of the part ordered.
+    datatype: Decimal
+    extended_metadata:
+      default_aggregation: sum
+  - name: l_extendedprice
+    expression:
+      sql: l_extendedprice
+    display_name: Extended price
+    description: Quantity times the part's retail price, before discount and tax.
+    datatype: Decimal
+    ai_context:
+      synonyms: [list price amount, base price]
+    extended_metadata:
+      default_aggregation: sum
+  - name: l_discount
+    expression:
+      sql: l_discount
+    display_name: Discount
+    description: Discount rate as a fraction (0.00 to 0.10).
+    datatype: Decimal
+    extended_metadata:
+      default_aggregation: avg
+  - name: l_tax
+    expression:
+      sql: l_tax
+    display_name: Tax
+    description: Tax rate as a fraction (0.00 to 0.08).
+    datatype: Decimal
+    extended_metadata:
+      default_aggregation: avg
+  - name: l_returnflag
+    expression:
+      sql: l_returnflag
+    display_name: Return flag
+    description: >-
+      R returned, A accepted (not returned), N not yet known (received after the generator's cut-off date, 1995-06-17).
+    datatype: String
+    dimension: {}
+    ai_context:
+      instructions: 'Codes: R = returned, A = accepted, N = not yet known.'
+  - name: l_linestatus
+    expression:
+      sql: l_linestatus
+    display_name: Line status
+    description: >-
+      O open (shipped after the generator's cut-off date, 1995-06-17), F fulfilled (shipped by then).
+    datatype: String
+    dimension: {}
+    ai_context:
+      instructions: 'Codes: O = open, F = fulfilled.'
+  - name: l_shipdate
+    expression:
+      sql: l_shipdate
+    display_name: Ship date
+    description: Date the line was shipped.
+    datatype: Date
+    dimension: {}
+    ai_context:
+      synonyms: [shipping date, shipped on]
+  - name: l_commitdate
+    expression:
+      sql: l_commitdate
+    display_name: Commit date
+    description: Date the supplier committed to deliver by.
+    datatype: Date
+    dimension: {}
+  - name: l_receiptdate
+    expression:
+      sql: l_receiptdate
+    display_name: Receipt date
+    description: Date the customer received the line; later than the commit date means late.
+    datatype: Date
+    dimension: {}
+  - name: l_shipinstruct
+    expression:
+      sql: l_shipinstruct
+    display_name: Shipping instruction
+    description: 'How the shipment is handed over: DELIVER IN PERSON, COLLECT COD, TAKE BACK RETURN or NONE.'
+    datatype: String
+    dimension: {}
+  - name: l_shipmode
+    expression:
+      sql: l_shipmode
+    display_name: Ship mode
+    description: 'Transport used: AIR, REG AIR, MAIL, RAIL, SHIP, TRUCK or FOB.'
+    datatype: String
+    dimension: {}
+  - name: l_comment
+    expression:
+      sql: l_comment
+    display_name: Comment
+    description: Free-text comment.
+    datatype: String
+    dimension: {}
+    extended_metadata:
+      group_labels: [Details]
+  - name: scale_factor
+    expression:
+      sql: scale_factor
+    display_name: Scale factor
+    description: TPC-H scale factor of the load (technical).
+    datatype: Decimal
+    extended_metadata:
+      default_aggregation: none
+      hidden: true
+  - name: bronze_ingestion_timestamp
+    expression:
+      sql: bronze_ingestion_timestamp
+    display_name: Loaded at
+    description: When the row was loaded into bronze (UTC).
+    datatype: DateTime
+    dimension:
+      is_time: false
+    extended_metadata:
+      group_labels: [Details]
+  metrics:
+  - name: revenue
+    expression:
+      sql: SUM(l_extendedprice * (1 - l_discount))
+    display_name: Revenue
+    description: Net sales after discount, before tax (the TPC-H "revenue").
+    datatype: Decimal
+    ai_context:
+      synonyms: [net sales, sales, turnover, net revenue]
+    extended_metadata:
+      group_labels: [Sales]
+      desired_direction: higher_is_better
+  - name: gross_sales
+    expression:
+      sql: SUM(l_extendedprice)
+    display_name: Gross sales
+    description: Sales at list price, before discount and tax.
+    datatype: Decimal
+    ai_context:
+      synonyms: [list sales, sales before discount]
+    extended_metadata:
+      group_labels: [Sales]
+      desired_direction: higher_is_better
+  - name: charge
+    expression:
+      sql: SUM(l_extendedprice * (1 - l_discount) * (1 + l_tax))
+    display_name: Charge (with tax)
+    description: What customers are charged, after discount and with tax.
+    datatype: Decimal
+    ai_context:
+      synonyms: [amount charged, sales with tax]
+    extended_metadata:
+      group_labels: [Sales]
+      desired_direction: higher_is_better
+  - name: discount_amount
+    expression:
+      sql: SUM(l_extendedprice * l_discount)
+    display_name: Discount amount
+    description: Money given away in discounts.
+    datatype: Decimal
+    extended_metadata:
+      group_labels: [Sales]
+  - name: quantity
+    expression:
+      sql: SUM(l_quantity)
+    display_name: Quantity
+    description: Units sold.
+    datatype: Decimal
+    ai_context:
+      synonyms: [units, units sold, volume]
+    extended_metadata:
+      group_labels: [Sales]
+      desired_direction: higher_is_better
+  - name: average_discount
+    expression:
+      sql: AVG(l_discount)
+    display_name: Average discount
+    description: Average discount rate of the line items (a fraction).
+    datatype: Decimal
+    extended_metadata:
+      group_labels: [Sales]
+  - name: average_unit_price
+    expression:
+      sql: AVG(l_extendedprice / l_quantity)
+    display_name: Average unit price
+    description: Average list price per unit sold.
+    datatype: Decimal
+    extended_metadata:
+      group_labels: [Sales]
+  - name: line_items
+    expression:
+      sql: COUNT(*)
+    display_name: Line items
+    description: Number of order lines.
+    datatype: Integer
+    ai_context:
+      synonyms: [number of lines, order lines]
+    extended_metadata:
+      group_labels: [Sales]
+      desired_direction: higher_is_better
+  - name: returned_revenue
+    expression:
+      sql: SUM(CASE WHEN l_returnflag = 'R' THEN l_extendedprice * (1 - l_discount) END)
+    display_name: Returned revenue
+    description: Revenue of the line items the customer returned.
+    datatype: Decimal
+    ai_context:
+      synonyms: [returns, revenue returned]
+    extended_metadata:
+      group_labels: [Sales]
+      desired_direction: lower_is_better
+  - name: late_line_items
+    expression:
+      sql: COUNT(CASE WHEN l_receiptdate > l_commitdate THEN 1 END)
+    display_name: Late line items
+    description: Line items received after the date the supplier committed to.
+    datatype: Integer
+    ai_context:
+      synonyms: [late deliveries, late shipments]
+    extended_metadata:
+      group_labels: [Sales]
+      desired_direction: lower_is_better
+
+- name: tpch_orders
+  source: lakehouse.default_lh.tpch_orders
+  primary_key: [o_orderkey]
+  description: >-
+    One row per customer order: when it was placed, its status, priority, total price and the clerk who took it.
+    The grain for order counts and order value.
+  ai_context:
+    instructions: Fact table, one row per customer order.
+    synonyms: [orders, purchases, sales orders]
+  fields:
+  - name: o_orderkey
+    expression:
+      sql: o_orderkey
+    display_name: Order
+    description: Order identifier.
+    datatype: Integer
+    dimension: {}
+  - name: o_custkey
+    expression:
+      sql: o_custkey
+    display_name: Customer
+    description: The customer who placed the order.
+    datatype: Integer
+    dimension: {}
+  - name: o_orderstatus
+    expression:
+      sql: o_orderstatus
+    display_name: Order status
+    description: F all lines fulfilled, O all lines open, P partly fulfilled.
+    datatype: String
+    dimension: {}
+    ai_context:
+      instructions: 'Codes: F = fulfilled, O = open, P = partly fulfilled.'
+  - name: o_totalprice
+    expression:
+      sql: o_totalprice
+    display_name: Total price
+    description: Order total, including discounts and taxes of its lines.
+    datatype: Decimal
+    extended_metadata:
+      default_aggregation: sum
+  - name: o_orderdate
+    expression:
+      sql: o_orderdate
+    display_name: Order date
+    description: Date the order was placed.
+    datatype: Date
+    dimension: {}
+    ai_context:
+      synonyms: [order day, purchase date]
+  - name: o_orderpriority
+    expression:
+      sql: o_orderpriority
+    display_name: Order priority
+    description: 1-URGENT to 5-LOW.
+    datatype: String
+    dimension: {}
+  - name: o_clerk
+    expression:
+      sql: o_clerk
+    display_name: Clerk
+    description: Clerk who took the order.
+    datatype: String
+    dimension: {}
+  - name: o_shippriority
+    expression:
+      sql: o_shippriority
+    display_name: Ship priority
+    description: Shipping priority (0 in generated data).
+    datatype: Integer
+    dimension: {}
+  - name: o_comment
+    expression:
+      sql: o_comment
+    display_name: Comment
+    description: Free-text comment.
+    datatype: String
+    dimension: {}
+    extended_metadata:
+      group_labels: [Details]
+  - name: scale_factor
+    expression:
+      sql: scale_factor
+    display_name: Scale factor
+    description: TPC-H scale factor of the load (technical).
+    datatype: Decimal
+    extended_metadata:
+      default_aggregation: none
+      hidden: true
+  - name: bronze_ingestion_timestamp
+    expression:
+      sql: bronze_ingestion_timestamp
+    display_name: Loaded at
+    description: When the row was loaded into bronze (UTC).
+    datatype: DateTime
+    dimension:
+      is_time: false
+    extended_metadata:
+      group_labels: [Details]
+  metrics:
+  - name: orders
+    expression:
+      sql: COUNT(*)
+    display_name: Orders
+    description: Number of orders.
+    datatype: Integer
+    ai_context:
+      synonyms: [number of orders, order count]
+    extended_metadata:
+      group_labels: [Orders]
+      desired_direction: higher_is_better
+  - name: order_value
+    expression:
+      sql: SUM(o_totalprice)
+    display_name: Order value
+    description: Total value of the orders, including discounts and taxes.
+    datatype: Decimal
+    ai_context:
+      synonyms: [order total, total order value]
+    extended_metadata:
+      group_labels: [Orders]
+      desired_direction: higher_is_better
+  - name: average_order_value
+    expression:
+      sql: AVG(o_totalprice)
+    display_name: Average order value
+    description: Average value of an order.
+    datatype: Decimal
+    ai_context:
+      synonyms: [aov, average basket]
+    extended_metadata:
+      group_labels: [Orders]
+      desired_direction: higher_is_better
+  - name: ordering_customers
+    expression:
+      sql: COUNT(DISTINCT o_custkey)
+    display_name: Ordering customers
+    description: Number of distinct customers who placed orders.
+    datatype: Integer
+    ai_context:
+      synonyms: [active customers, buying customers]
+    extended_metadata:
+      group_labels: [Orders]
+      desired_direction: higher_is_better
+  - name: urgent_orders
+    expression:
+      sql: COUNT(CASE WHEN o_orderpriority IN ('1-URGENT', '2-HIGH') THEN 1 END)
+    display_name: Urgent orders
+    description: Orders with urgent or high priority.
+    datatype: Integer
+    extended_metadata:
+      group_labels: [Orders]
+
+- name: tpch_customer
+  source: lakehouse.default_lh.tpch_customer
+  primary_key: [c_custkey]
+  description: >-
+    One row per customer, with the nation they belong to, their market segment and account balance.
+  ai_context:
+    instructions: Dimension table, one row per customer.
+    synonyms: [customers, clients, buyers, accounts]
+  fields:
+  - name: c_custkey
+    expression:
+      sql: c_custkey
+    display_name: Customer
+    description: Customer identifier.
+    datatype: Integer
+    dimension: {}
+  - name: c_name
+    expression:
+      sql: c_name
+    display_name: Customer name
+    description: Customer name (Customer#000000001 style).
+    datatype: String
+    dimension: {}
+  - name: c_address
+    expression:
+      sql: c_address
+    display_name: Address
+    description: Street address (generated text).
+    datatype: String
+    dimension: {}
+    extended_metadata:
+      group_labels: [Details]
+  - name: c_nationkey
+    expression:
+      sql: c_nationkey
+    display_name: Nation
+    description: The customer's nation.
+    datatype: Integer
+    dimension: {}
+  - name: c_phone
+    expression:
+      sql: c_phone
+    display_name: Phone
+    description: Phone number; its prefix encodes the nation.
+    datatype: String
+    dimension: {}
+    extended_metadata:
+      group_labels: [Details]
+  - name: c_acctbal
+    expression:
+      sql: c_acctbal
+    display_name: Account balance
+    description: Account balance; negative means the customer owes money.
+    datatype: Decimal
+    extended_metadata:
+      default_aggregation: sum
+  - name: c_mktsegment
+    expression:
+      sql: c_mktsegment
+    display_name: Market segment
+    description: AUTOMOBILE, BUILDING, FURNITURE, HOUSEHOLD or MACHINERY.
+    datatype: String
+    dimension: {}
+    ai_context:
+      synonyms: [segment, customer segment, industry]
+  - name: c_comment
+    expression:
+      sql: c_comment
+    display_name: Comment
+    description: Free-text comment.
+    datatype: String
+    dimension: {}
+    extended_metadata:
+      group_labels: [Details]
+  - name: scale_factor
+    expression:
+      sql: scale_factor
+    display_name: Scale factor
+    description: TPC-H scale factor of the load (technical).
+    datatype: Decimal
+    extended_metadata:
+      default_aggregation: none
+      hidden: true
+  - name: bronze_ingestion_timestamp
+    expression:
+      sql: bronze_ingestion_timestamp
+    display_name: Loaded at
+    description: When the row was loaded into bronze (UTC).
+    datatype: DateTime
+    dimension:
+      is_time: false
+    extended_metadata:
+      group_labels: [Details]
+  metrics:
+  - name: customers
+    expression:
+      sql: COUNT(*)
+    display_name: Customers
+    description: Number of customers.
+    datatype: Integer
+    ai_context:
+      synonyms: [number of customers, customer count]
+    extended_metadata:
+      group_labels: [Customers]
+      desired_direction: higher_is_better
+  - name: customer_balance
+    expression:
+      sql: SUM(c_acctbal)
+    display_name: Customer balance
+    description: Sum of the customers' account balances.
+    datatype: Decimal
+    extended_metadata:
+      group_labels: [Customers]
+
+- name: tpch_part
+  source: lakehouse.default_lh.tpch_part
+  primary_key: [p_partkey]
+  description: >-
+    One row per part sold, with its manufacturer, brand, type, size, container and retail price.
+  ai_context:
+    instructions: Dimension table, one row per part.
+    synonyms: [parts, products, items]
+  fields:
+  - name: p_partkey
+    expression:
+      sql: p_partkey
+    display_name: Part
+    description: Part identifier.
+    datatype: Integer
+    dimension: {}
+  - name: p_name
+    expression:
+      sql: p_name
+    display_name: Part name
+    description: Part name (a list of color words).
+    datatype: String
+    dimension: {}
+  - name: p_mfgr
+    expression:
+      sql: p_mfgr
+    display_name: Manufacturer
+    description: 'Manufacturer (Manufacturer#1 to #5).'
+    datatype: String
+    dimension: {}
+  - name: p_brand
+    expression:
+      sql: p_brand
+    display_name: Brand
+    description: 'Brand within the manufacturer (Brand#11 to #55).'
+    datatype: String
+    dimension: {}
+  - name: p_type
+    expression:
+      sql: p_type
+    display_name: Part type
+    description: 'Type: finish, material and kind, for example ECONOMY ANODIZED STEEL.'
+    datatype: String
+    dimension: {}
+  - name: p_size
+    expression:
+      sql: p_size
+    display_name: Size
+    description: Size (1 to 50).
+    datatype: Integer
+    dimension: {}
+  - name: p_container
+    expression:
+      sql: p_container
+    display_name: Container
+    description: Packaging, for example SM BOX or JUMBO PKG.
+    datatype: String
+    dimension: {}
+  - name: p_retailprice
+    expression:
+      sql: p_retailprice
+    display_name: Retail price
+    description: List price per unit.
+    datatype: Decimal
+    extended_metadata:
+      default_aggregation: sum
+  - name: p_comment
+    expression:
+      sql: p_comment
+    display_name: Comment
+    description: Free-text comment.
+    datatype: String
+    dimension: {}
+    extended_metadata:
+      group_labels: [Details]
+  - name: scale_factor
+    expression:
+      sql: scale_factor
+    display_name: Scale factor
+    description: TPC-H scale factor of the load (technical).
+    datatype: Decimal
+    extended_metadata:
+      default_aggregation: none
+      hidden: true
+  - name: bronze_ingestion_timestamp
+    expression:
+      sql: bronze_ingestion_timestamp
+    display_name: Loaded at
+    description: When the row was loaded into bronze (UTC).
+    datatype: DateTime
+    dimension:
+      is_time: false
+    extended_metadata:
+      group_labels: [Details]
+
+- name: tpch_supplier
+  source: lakehouse.default_lh.tpch_supplier
+  primary_key: [s_suppkey]
+  description: One row per supplier, with the nation it is based in and its account balance.
+  ai_context:
+    instructions: Dimension table, one row per supplier.
+    synonyms: [suppliers, vendors]
+  fields:
+  - name: s_suppkey
+    expression:
+      sql: s_suppkey
+    display_name: Supplier
+    description: Supplier identifier.
+    datatype: Integer
+    dimension: {}
+  - name: s_name
+    expression:
+      sql: s_name
+    display_name: Supplier name
+    description: Supplier name (Supplier#000000001 style).
+    datatype: String
+    dimension: {}
+  - name: s_address
+    expression:
+      sql: s_address
+    display_name: Address
+    description: Street address (generated text).
+    datatype: String
+    dimension: {}
+    extended_metadata:
+      group_labels: [Details]
+  - name: s_nationkey
+    expression:
+      sql: s_nationkey
+    display_name: Nation
+    description: The supplier's nation.
+    datatype: Integer
+    dimension: {}
+  - name: s_phone
+    expression:
+      sql: s_phone
+    display_name: Phone
+    description: Phone number; its prefix encodes the nation.
+    datatype: String
+    dimension: {}
+    extended_metadata:
+      group_labels: [Details]
+  - name: s_acctbal
+    expression:
+      sql: s_acctbal
+    display_name: Account balance
+    description: Supplier's account balance.
+    datatype: Decimal
+    extended_metadata:
+      default_aggregation: sum
+  - name: s_comment
+    expression:
+      sql: s_comment
+    display_name: Comment
+    description: Free-text comment (some mention customer complaints or recommendations).
+    datatype: String
+    dimension: {}
+    extended_metadata:
+      group_labels: [Details]
+  - name: scale_factor
+    expression:
+      sql: scale_factor
+    display_name: Scale factor
+    description: TPC-H scale factor of the load (technical).
+    datatype: Decimal
+    extended_metadata:
+      default_aggregation: none
+      hidden: true
+  - name: bronze_ingestion_timestamp
+    expression:
+      sql: bronze_ingestion_timestamp
+    display_name: Loaded at
+    description: When the row was loaded into bronze (UTC).
+    datatype: DateTime
+    dimension:
+      is_time: false
+    extended_metadata:
+      group_labels: [Details]
+
+- name: tpch_partsupp
+  source: lakehouse.default_lh.tpch_partsupp
+  primary_key: [ps_partkey, ps_suppkey]
+  description: >-
+    One row per part and supplier that supplies it (four suppliers per part): the quantity the supplier has available
+    and its cost per unit. Its key is the pair (part, supplier).
+  ai_context:
+    instructions: Dimension table, one row per part and supplier.
+    synonyms: [part suppliers, supply, inventory, stock]
+  fields:
+  - name: ps_partkey
+    expression:
+      sql: ps_partkey
+    display_name: Part
+    description: The part supplied.
+    datatype: Integer
+    dimension: {}
+  - name: ps_suppkey
+    expression:
+      sql: ps_suppkey
+    display_name: Supplier
+    description: The supplier.
+    datatype: Integer
+    dimension: {}
+  - name: ps_availqty
+    expression:
+      sql: ps_availqty
+    display_name: Available quantity
+    description: Units of the part the supplier has available.
+    datatype: Integer
+    extended_metadata:
+      default_aggregation: sum
+  - name: ps_supplycost
+    expression:
+      sql: ps_supplycost
+    display_name: Supply cost
+    description: The supplier's cost per unit of the part.
+    datatype: Decimal
+    extended_metadata:
+      default_aggregation: sum
+  - name: ps_comment
+    expression:
+      sql: ps_comment
+    display_name: Comment
+    description: Free-text comment.
+    datatype: String
+    dimension: {}
+    extended_metadata:
+      group_labels: [Details]
+  - name: scale_factor
+    expression:
+      sql: scale_factor
+    display_name: Scale factor
+    description: TPC-H scale factor of the load (technical).
+    datatype: Decimal
+    extended_metadata:
+      default_aggregation: none
+      hidden: true
+  - name: bronze_ingestion_timestamp
+    expression:
+      sql: bronze_ingestion_timestamp
+    display_name: Loaded at
+    description: When the row was loaded into bronze (UTC).
+    datatype: DateTime
+    dimension:
+      is_time: false
+    extended_metadata:
+      group_labels: [Details]
+  metrics:
+  - name: inventory_value
+    expression:
+      sql: SUM(ps_supplycost * ps_availqty)
+    display_name: Inventory value
+    description: Value of the suppliers' available stock at supply cost.
+    datatype: Decimal
+    ai_context:
+      synonyms: [stock value, value of inventory]
+    extended_metadata:
+      group_labels: [Supply]
+  - name: available_quantity
+    expression:
+      sql: SUM(ps_availqty)
+    display_name: Available quantity
+    description: Units available across suppliers.
+    datatype: Decimal
+    extended_metadata:
+      group_labels: [Supply]
+  - name: average_supply_cost
+    expression:
+      sql: AVG(ps_supplycost)
+    display_name: Average supply cost
+    description: Average cost per unit across part suppliers.
+    datatype: Decimal
+    extended_metadata:
+      group_labels: [Supply]
+
+- name: tpch_nation
+  source: lakehouse.default_lh.tpch_nation
+  primary_key: [n_nationkey]
+  description: The 25 nations of customers and suppliers, each in one region.
+  ai_context:
+    instructions: Dimension table, one row per nation.
+    synonyms: [nations, countries]
+  fields:
+  - name: n_nationkey
+    expression:
+      sql: n_nationkey
+    display_name: Nation
+    description: Nation identifier (0 to 24).
+    datatype: Integer
+    dimension: {}
+  - name: n_name
+    expression:
+      sql: n_name
+    display_name: Nation name
+    description: Nation name, for example GERMANY.
+    datatype: String
+    dimension: {}
+    ai_context:
+      synonyms: [country, nation]
+  - name: n_regionkey
+    expression:
+      sql: n_regionkey
+    display_name: Region
+    description: The region the nation is in.
+    datatype: Integer
+    dimension: {}
+  - name: n_comment
+    expression:
+      sql: n_comment
+    display_name: Comment
+    description: Free-text comment.
+    datatype: String
+    dimension: {}
+    extended_metadata:
+      group_labels: [Details]
+  - name: scale_factor
+    expression:
+      sql: scale_factor
+    display_name: Scale factor
+    description: TPC-H scale factor of the load (technical).
+    datatype: Decimal
+    extended_metadata:
+      default_aggregation: none
+      hidden: true
+  - name: bronze_ingestion_timestamp
+    expression:
+      sql: bronze_ingestion_timestamp
+    display_name: Loaded at
+    description: When the row was loaded into bronze (UTC).
+    datatype: DateTime
+    dimension:
+      is_time: false
+    extended_metadata:
+      group_labels: [Details]
+
+- name: tpch_region
+  source: lakehouse.default_lh.tpch_region
+  primary_key: [r_regionkey]
+  description: The five world regions (AFRICA, AMERICA, ASIA, EUROPE, MIDDLE EAST).
+  ai_context:
+    instructions: Dimension table, one row per region.
+    synonyms: [regions, continents]
+  fields:
+  - name: r_regionkey
+    expression:
+      sql: r_regionkey
+    display_name: Region
+    description: Region identifier (0 to 4).
+    datatype: Integer
+    dimension: {}
+  - name: r_name
+    expression:
+      sql: r_name
+    display_name: Region name
+    description: Region name.
+    datatype: String
+    dimension: {}
+    ai_context:
+      synonyms: [region, continent]
+  - name: r_comment
+    expression:
+      sql: r_comment
+    display_name: Comment
+    description: Free-text comment.
+    datatype: String
+    dimension: {}
+    extended_metadata:
+      group_labels: [Details]
+  - name: scale_factor
+    expression:
+      sql: scale_factor
+    display_name: Scale factor
+    description: TPC-H scale factor of the load (technical).
+    datatype: Decimal
+    extended_metadata:
+      default_aggregation: none
+      hidden: true
+  - name: bronze_ingestion_timestamp
+    expression:
+      sql: bronze_ingestion_timestamp
+    display_name: Loaded at
+    description: When the row was loaded into bronze (UTC).
+    datatype: DateTime
+    dimension:
+      is_time: false
+    extended_metadata:
+      group_labels: [Details]
+
+relationships:
+- name: lineitem_order
+  from: tpch_lineitem
+  to: tpch_orders
+  from_columns: [l_orderkey]
+  to_columns: [o_orderkey]
+  cardinality: ManyToOne
+- name: lineitem_part
+  from: tpch_lineitem
+  to: tpch_part
+  from_columns: [l_partkey]
+  to_columns: [p_partkey]
+  cardinality: ManyToOne
+- name: lineitem_supplier
+  from: tpch_lineitem
+  to: tpch_supplier
+  from_columns: [l_suppkey]
+  to_columns: [s_suppkey]
+  cardinality: ManyToOne
+- name: lineitem_partsupp
+  from: tpch_lineitem
+  to: tpch_partsupp
+  from_columns: [l_partkey, l_suppkey]
+  to_columns: [ps_partkey, ps_suppkey]
+  cardinality: ManyToOne
+- name: order_customer
+  from: tpch_orders
+  to: tpch_customer
+  from_columns: [o_custkey]
+  to_columns: [c_custkey]
+  cardinality: ManyToOne
+- name: customer_nation
+  from: tpch_customer
+  to: tpch_nation
+  from_columns: [c_nationkey]
+  to_columns: [n_nationkey]
+  cardinality: ManyToOne
+- name: supplier_nation
+  from: tpch_supplier
+  to: tpch_nation
+  from_columns: [s_nationkey]
+  to_columns: [n_nationkey]
+  cardinality: ManyToOne
+- name: partsupp_part
+  from: tpch_partsupp
+  to: tpch_part
+  from_columns: [ps_partkey]
+  to_columns: [p_partkey]
+  cardinality: ManyToOne
+- name: partsupp_supplier
+  from: tpch_partsupp
+  to: tpch_supplier
+  from_columns: [ps_suppkey]
+  to_columns: [s_suppkey]
+  cardinality: ManyToOne
+- name: nation_region
+  from: tpch_nation
+  to: tpch_region
+  from_columns: [n_regionkey]
+  to_columns: [r_regionkey]
+  cardinality: ManyToOne

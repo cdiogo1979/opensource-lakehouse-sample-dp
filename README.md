@@ -89,6 +89,9 @@ materialized_views/        StarRocks materialized views, deployed by the platfor
   tpch/
     mv_tpch_current.sql             orders of the latest load day, with all their details
     mv_tpch_day_nation_segment.sql  sales per order date, customer nation and market segment
+semantic_models/           Semantic models as Apache Ossie documents, deployed by the platform (BI tool, AI agent)
+  ossie-schema.json          pinned Ossie 0.3.0.dev0 JSON schema, used by the tests
+  tpch/tpch.yml              the TPC-H star schema over the tpch silver tables
 configs/                   Non-secret settings: dev.yml, uat.yml, prod.yml, optional <product>/<env>.yml
 tests/                     pytest and Hypothesis tests for the helpers and workloads
 scripts/code_quality.sh    lint, flake8, bandit (used by CI)
@@ -359,6 +362,13 @@ TPC-H data through a bronze and a silver layer, in the environment's namespace:
   - **In Jupyter** (`dev`): set `"silver_lookback_days": "<N>"` in the notebook's `TASK_ARGS_VALUES`.
   - **In uat or prod**: trigger `<bundle>-tpch_medallion` with the platform's `task_args`, giving each silver task to reprocess its lookback, for example `{"tpch_region_load": {"silver_lookback_days": "7"}, "tpch_orders_load": {"silver_lookback_days": "7"}}`. The value is added as `--silver-lookback-days=7` for that run only; scheduled runs and the other tasks are unchanged, and the workflow file is never edited.
 - **Limits**: bronze is append-only; a bronze snapshot that deletes or overwrites rows stops the silver stream. Each checkpoint must have one writer at a time, so don't run the same entity's silver from Jupyter and Airflow at once.
+- **Semantic model** `semantic_models/tpch/tpch.yml`: an [Apache Ossie](https://github.com/apache/ossie) `0.3.0.dev0` document (core spec only, no vendor extensions) describing the eight silver tables as a star schema, for a BI tool and an AI text-to-SQL agent:
+  - **datasets**: one per silver table, its primary key (the silver merge key), and every column as a field with a display name, description, data type and synonyms; comments, addresses and phones are in the field group "Details", `scale_factor` is hidden;
+  - **relationships**: ten many-to-one joins from facts (line items, orders) to dimensions;
+  - **metrics**: 20 dataset-scoped measures (revenue, orders, inventory value...), grouped as Sales, Orders, Supply and Customers;
+  - **examples** (root `ai_context`): eight questions with SQL checked against uat.
+
+  Sources and example SQL name the production tables (`lakehouse.default_lh.<table>`); the platform rewrites that prefix to each environment's catalog and namespace when it deploys the model (uat from the `uat` branch, prod from `main`). The `mv_tpch_*` views are acceleration only and aren't in the model. `tests/tpch/test_semantic_model.py` checks the file against the pinned schema and the silver tables. For the full Ossie checks (SQL parsing, references), run the Ossie validator from a clone of apache/ossie: `uv run validation/validate.py <path>/semantic_models/tpch/tpch.yml`.
 
 ## How-to
 
