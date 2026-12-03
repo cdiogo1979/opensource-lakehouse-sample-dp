@@ -55,3 +55,13 @@ The complete audit history through intent `20261202-tpch-silver-lineage` is pres
 **Email**: cdiogo@gmail.com
 
 ---
+
+## Code Generation approval
+**Timestamp**: 2026-12-03T10:30:00Z
+**User Input**: "approve and continue"
+**AI Response**: "Ossie model, tests and README approved; branch pushed and PR opened into uat. Running the rewritten metric SQL against uat stays with the user."
+**Context**: CONSTRUCTION - Code Generation approved; Deploy handoff (PR into uat).
+**User**: cdiogo1979
+**Email**: cdiogo@gmail.com
+
+---

@@ -3,7 +3,7 @@
 ## Project Information
 - Project Type: Brownfield
 - Start Date: 2026-11-30T17:46:35Z
-- Current Stage: CONSTRUCTION - Code Generation
+- Current Stage: DEPLOY - handoff (PR into uat)
 - Intent: The first semantic model as code: the TPC-H star schema of the `tpch` subproject (all silver tables, business descriptions, data types, relationships and typical metrics) in `semantic_models/tpch/tpch.yml`, an Apache Ossie 0.3.0.dev0 document, deployed by the platform to Metabase and an AI agent.
 - Intent ID: 20261130-tpch-semantic-model
 - Previous Intent: aidlc-docs/archive/20261202-tpch-silver-lineage (closed)
@@ -29,7 +29,7 @@
 - [x] Requirements Analysis — approved 2026-11-30 with the model draft
 - [x] Workflow Planning — follows the platform intent's sequence (trial, design, platform code, then this model in uat)
 ### CONSTRUCTION PHASE
-- [ ] Code Generation (model file as Ossie 0.3.0.dev0 — done, awaiting approval; tests, README)
+- [x] Code Generation — Ossie 0.3.0.dev0 model, `tests/tpch/test_semantic_model.py`, README (approved 2026-12-03)
 - [ ] Build and Test (platform validator; deployed model in uat Metabase)
 ### DEPLOY PHASE
 - [ ] Deploy handoff
@@ -45,7 +45,7 @@
 <!-- intent-lifecycle:start -->
 ```json
 {
-  "current_stage": "CONSTRUCTION - Code Generation",
+  "current_stage": "DEPLOY - handoff (PR into uat)",
   "intent_id": "20261130-tpch-semantic-model",
   "name": "TPC-H Semantic Model",
   "previous_intent": "aidlc-docs/archive/20261202-tpch-silver-lineage",
