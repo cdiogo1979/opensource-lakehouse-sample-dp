@@ -1,6 +1,6 @@
 # Application Design — tpch
 
-The `tpch` subproject loads TPC-H data through a bronze and a silver layer, as the repository's medallion example. History: the [TPC-H Medallion intent archive](../../archive/20261111-tpch-medallion/intent-summary.md). Repository-wide rules: [`../opensource-lakehouse/application-design.md`](../opensource-lakehouse/application-design.md).
+The `tpch` subproject loads TPC-H data through a bronze and a silver layer, as the repository's medallion example. History: the [TPC-H Medallion](../../archive/20261111-tpch-medallion/intent-summary.md) and [TPC-H Silver Lineage](../../archive/20261202-tpch-silver-lineage/intent-summary.md) intent archives. Spark lineage: each silver write records its bronze table and column lineage (platform intent 20261202-spark-openlineage-capture). Repository-wide rules: [`../opensource-lakehouse/application-design.md`](../opensource-lakehouse/application-design.md).
 
 ## Components
 | Component | Path | Role |
@@ -22,7 +22,7 @@ Shared helpers (`notebooks/common/`) are used unchanged: `start_spark_job`, `par
 | D3 | Each notebook defines its own names and locations from the config; no shared naming module | User decision; the conventions are documented in AGENTS.md |
 | D4 | Tables are created by the first run at an explicit location `<storage_path>/<catalog_name>/<database_name>/<table>` | The product writer can create but not drop tables |
 | D5 | `silver_lookback_days = N > 0` deletes the entity's checkpoint and restarts with `stream-from-timestamp` N days back; MERGE only takes newer rows, so a replay is idempotent | Repair without duplicates |
-| D6 | Silver counts rows inside `foreachBatch`, once per batch ID, and never reads silver from the outer session for its summary | The outer session caches a table it created; `recentProgress` repeats batches |
+| D6 | Silver merges each micro-batch in one pass: no row counts and no cache (since 2026-12-02; it counted rows read and merged per batch before) | Counts re-run the plan (Spark is lazy); a cached batch hides the bronze table from the lineage events. Row counts are in Spark's metrics and the table history |
 | D7 | Two lanes: bronze tasks in sequence; each silver task after its bronze task and the previous silver task; one retry per task after 60 s | A run's tasks share one Spark container; eight concurrent jobs were OOM-killed in UAT |
 | D8 | The workflow passes no lookback; in uat or prod a lookback is a trigger value in the DAG's `task_args` (for example `{"tpch_region_load": {"silver_lookback_days": "7"}}`), in dev the notebook's `TASK_ARGS_VALUES` | The platform passes per-task trigger values as `--name=value` without templating (platform intent 20261111-airflow-task-params); no workflow edit |
 | D9 | Views read silver only and are declared files, never created by hand in UAT or prod; "current day" is the latest bronze load day, not `o_orderdate` (generated dates are 1992 to 1998) | User decisions (mv-promotion CR-1) |
