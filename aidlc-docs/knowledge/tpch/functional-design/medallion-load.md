@@ -38,12 +38,12 @@ The bronze and silver load rules of the `tpch` subproject. Architecture: [`../ap
 - **Stream**: Iceberg streaming read of bronze, `trigger(availableNow=True)`, the checkpoint above; without a checkpoint it starts at bronze's first snapshot (or at `stream-from-timestamp` for a lookback).
 - **Per micro-batch**: the newest row per merge key by `bronze_ingestion_timestamp`; silver created empty from the batch schema at its location when missing; then `MERGE INTO <silver> t USING <view> s ON <keys> WHEN MATCHED AND s.bronze_ingestion_timestamp > t.bronze_ingestion_timestamp THEN UPDATE SET * WHEN NOT MATCHED THEN INSERT *`. A row is never replaced by an older or equal one.
 - **Lookback**: N > 0 deletes exactly the entity's checkpoint folder (the path is derived from the config, nothing else can be deleted), then streams from the run's start minus N days.
-- **Counts**: rows read and rows merged per batch ID, inside `foreachBatch`.
+- **No counts or cache**: one pass per micro-batch (row counts are in Spark's metrics and the table history).
 
 ## Logs (JSON)
 - **Start record** before any work, and **summary** at the end, both with `environment`, `bucket`, `catalog`, `database`, `table`, `location`; silver also `source`, `source_location`, `checkpoint`, `checkpoint_bucket`.
 - **Bronze summary**: `layer`, `entity`, `scale_factor`, `bronze_ingestion_timestamp`, `rows_appended` (the generated frame's length), `created`.
-- **Silver summary**: `layer`, `entity`, `lookback_days`, `stream_from`, `checkpoint_reset`, `batches`, `rows_read`, `rows_merged`.
+- **Silver summary**: `layer`, `entity`, `lookback_days`, `stream_from`, `checkpoint_reset`, `batches`.
 
 ## Workflow
 `tpch_medallion`: `schedule: null`, tags `tpch`, `bronze`, `silver`. Bronze tasks run in the order region, nation, supplier, customer, part, partsupp, orders, lineitem; each silver task `runs_after` its bronze task and the previous silver task. Every task has `retries: 1`, `retry_delay_seconds: 60`; a retried bronze task may append its batch twice, which silver absorbs.
